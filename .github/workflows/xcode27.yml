@@ -1,0 +1,14 @@
+name: xcode27
+on: { workflow_dispatch: {} }
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-27, macos-26-arm64]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; ls -d /Applications/Xcode*.app; xcrun simctl list runtimes
