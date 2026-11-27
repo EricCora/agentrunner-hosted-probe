@@ -27,7 +27,9 @@ jobs:
           npx playwright install chromium >/dev/null
           node probe/webgpu.mjs out/webgpu.json
       - uses: actions/upload-artifact@v4
-        with: { name: env-${{ matrix.os }}, path: out/ }
+        with:
+          name: env-${{ matrix.os }}
+          path: out/
 
   monopoly-ios:
     strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-26] } }
