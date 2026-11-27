@@ -1,0 +1,57 @@
+name: probe
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
+jobs:
+  env:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest, macos-26, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Machine
+        run: |
+          mkdir -p out
+          { echo "os=${{ matrix.os }}"; uname -a; (sw_vers 2>/dev/null || cat /etc/os-release | head -3)
+            (sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize 2>/dev/null || (nproc; free -m | head -2))
+            (system_profiler SPDisplaysDataType 2>/dev/null | grep -E "Chipset|Metal|Cores|Type") || lspci 2>/dev/null | grep -iE "vga|3d" || true
+          } | tee out/machine.txt
+      - name: Xcode and simulators
+        if: runner.os == 'macOS'
+        run: |
+          { ls -d /Applications/Xcode*.app; xcodebuild -version; xcrun simctl list runtimes; xcrun simctl list devicetypes | grep -E "iPhone 1[6-9]|iPad Pro" ; } 2>&1 | tee out/xcode.txt
+      - name: WebGPU
+        run: |
+          npm i --no-save playwright@1.65.0 >/dev/null
+          npx playwright install chromium >/dev/null
+          node probe/webgpu.mjs out/webgpu.json
+      - uses: actions/upload-artifact@v4
+        with: { name: env-${{ matrix.os }}, path: out/ }
+
+  monopoly-ios:
+    strategy: { fail-fast: false, matrix: { os: [macos-latest, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: EricCora/monopolyDeal, ref: master }
+      - name: Pick the newest Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode*.app | sort -V | tail -1); echo "Using $X"; sudo xcode-select -s "$X"; xcodebuild -version
+      - name: Build for testing
+        working-directory: apps/ios
+        run: |
+          s=$(date +%s)
+          xcodebuild -project MonopolyDeal.xcodeproj -scheme MonopolyDeal -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" build-for-testing CODE_SIGNING_ALLOWED=NO -quiet 2>&1 | tail -30
+          echo "build_seconds=$(( $(date +%s)-s ))"
+      - name: One UI test on iPhone and iPad
+        working-directory: apps/ios
+        run: |
+          for want in "iPhone 18 Pro Max" "iPad Pro 13-inch (M5)"; do
+            id=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];w='$want';k=w.split()[0];c=[(r,x) for r in sorted(d,reverse=True) for x in d[r] if x['name']==w] or [(r,x) for r in sorted(d,reverse=True) for x in d[r] if x['name'].startswith(k)];print(c[0][1]['udid'],'|',c[0][1]['name'],'|',c[0][0]) if c else print('none')")
+            echo "wanted=$want got=$id"; udid=${id%% |*}; [ "$udid" = none ] && continue
+            s=$(date +%s)
+            xcodebuild -project MonopolyDeal.xcodeproj -scheme MonopolyDeal -destination "id=$udid" -derivedDataPath "$RUNNER_TEMP/dd" test-without-building -only-testing:MonopolyDealUITests/SmokeTests/testMenusOpen -quiet 2>&1 | tail -15 || true
+            echo "test_seconds=$(( $(date +%s)-s ))"
+          done
